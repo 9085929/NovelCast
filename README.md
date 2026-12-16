@@ -1,5 +1,7 @@
 This repo is the implementation of "NovelCast: Transforming Diegetic Novels into Mimetic Audio Dramas via Multi-Agent Collaboration".
 
+[Try the live NovelCast demo on AI4Reading](https://www.ai4reading.top/#/novel-tts).
+
 ## Introduction
 
 The Novel-to-Podcast Framework is a multi-agent collaboration system designed to transform raw novel texts into structured, engaging audio dramas and high-quality podcast outputs tailored to specific audiences (e.g., children, teenagers, or adults). By simulating the workflow of human screenwriters and directors, this framework automates complex processes such as global plot analysis, iterative scene creation, script revision, and audio preparation. Specialized agents—including Plot Analysts, Character Consultants, Dialogue Writers, Script Proofreaders, and Dubbing Directors—are employed to address specific challenges at each stage, ensuring narrative tension, structural coherence, and age-appropriate engagement in the final script. Additionally, a multidimensional timbre library and cutting-edge Text-to-Speech (TTS) engine further enhance the auditory experience by assigning and synthesizing expressive character voices.
