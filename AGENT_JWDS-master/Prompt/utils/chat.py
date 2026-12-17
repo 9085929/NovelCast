@@ -124,69 +124,47 @@ def QwenPLUS_Generate_JSON(prompt_text,system_text):
 
 
 
-def Gemini_Generate_Json(prompt_text, system_text):
-    cilent_gemini = choose_api_key()
-    
-    messages = []
-    
-    final_content = prompt_text
-    if system_text:
-        final_content = f"【系统指令/背景设定】\n{system_text}\n\n【用户任务】\n{prompt_text}"
-    
-    messages.append({"role": "user", "content": final_content})
+RESEARCH_MODEL = "gemini-3-pro-preview"
+GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
-    try:
-        response = cilent_gemini.chat.completions.create(
-            model='gemini-3-pro-preview', 
-            
-            messages=messages,
-            max_tokens=8192, 
-            temperature=0.7,
-            
+
+def require_gemini_credentials():
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key:
+        raise RuntimeError(
+            f"Set GEMINI_API_KEY for a provider that serves {RESEARCH_MODEL}. "
+            "Google has retired this exact preview model."
         )
-        
-        if not response or not response.choices:
-            raise ValueError("API 返回了空响应 (No choices)")
-            
-        result = response.choices[0].message.content
-        
-        if not result or not result.strip():
-            print(f"[警告] 模型返回了空字符串！可能是由于安全过滤。")
-            raise ValueError("模型返回空内容")
-
-        import json
-        import re
-
-        try:
-            return json.loads(result)
-        except json.JSONDecodeError:
-            pass
-
-        match = re.search(r'```(?:json)?\s*(\{.*\}|\[.*\])\s*```', result, re.DOTALL)
-        if match:
-            try:
-                return json.loads(match.group(1))
-            except:
-                pass
-        
-        match_bracket = re.search(r'(\{.*\})|(\[.*\])', result, re.DOTALL)
-        if match_bracket:
-            json_str = match_bracket.group(0)
-            try:
-                return json.loads(json_str)
-            except:
-                pass
-
-        print(f"[解析失败] 无法从以下内容提取 JSON:\n{result[:200]}...")
-        raise ValueError("无法解析 JSON")
-
-    except Exception as e:
-        # 打印详细错误方便调试
-        print(f"[API Error] 详细报错: {e}")
-        raise e
+    return key
 
 
+def Gemini_Generate_Json(prompt_text, system_text):
+    from .document_language import with_language_requirement
 
+    key = require_gemini_credentials()
+    base_url = os.environ.get("GEMINI_BASE_URL", GOOGLE_BASE_URL)
+    client = OpenAI(api_key=key, base_url=base_url, timeout=240)
+    system_text = with_language_requirement(system_text)
+    content = prompt_text
+    if system_text:
+        content = f"【系统指令/背景设定】\n{system_text}\n\n【用户任务】\n{prompt_text}"
+    response = client.chat.completions.create(
+        model=RESEARCH_MODEL,
+        messages=[{"role": "user", "content": content}],
+        max_tokens=8192,
+        temperature=0.7,
+    )
+    if not response.choices or not response.choices[0].message.content:
+        raise ValueError("Gemini returned no content")
+    result = response.choices[0].message.content.strip()
+    try:
+        return json.loads(result)
+    except json.JSONDecodeError:
+        fenced = re.search(r"```(?:json)?\s*(\{.*\}|\[.*\])\s*```", result, re.DOTALL)
+        embedded = fenced or re.search(r"(\{.*\}|\[.*\])", result, re.DOTALL)
+        if embedded:
+            return json.loads(embedded.group(1))
+        raise ValueError("Gemini did not return JSON") from None
 
 
 def Gemini_Generate_onechat(prompt_text,system_text):

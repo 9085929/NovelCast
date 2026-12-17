@@ -1,0 +1,4 @@
+openai==2.24.0
+gradio==5.23.1
+PyMuPDF==1.26.7
+pydub==0.25.1

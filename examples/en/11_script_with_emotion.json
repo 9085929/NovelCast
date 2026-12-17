@@ -1,0 +1,39 @@
+{
+  "语言": "en",
+  "剧本": [
+    {
+      "场景": 1,
+      "场景剧本": [
+        {
+          "角色": "旁白",
+          "内容": "The river had flooded the bridge."
+        },
+        {
+          "角色": "An",
+          "内容": "I will check downstream."
+        },
+        {
+          "角色": "Lin",
+          "内容": "Good. Stay back from the bank."
+        }
+      ]
+    },
+    {
+      "场景": 2,
+      "场景剧本": [
+        {
+          "角色": "旁白",
+          "内容": "They borrowed a fishing boat."
+        },
+        {
+          "角色": "An",
+          "内容": "The medicine is still dry."
+        },
+        {
+          "角色": "Lin",
+          "内容": "Now we can reach the other side."
+        }
+      ]
+    }
+  ]
+}

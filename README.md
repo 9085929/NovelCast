@@ -18,48 +18,43 @@ NovelCast uses semantic voice casting to give characters consistent voices acros
 
 NovelCast first produces scene plans and character profiles for the selected audience. It then drafts and revises dialogue and narration scene by scene, carrying context from one scene to the next. During audio preparation, it refines continuity across scenes, annotates each utterance for delivery, and casts character voices before synthesis.
 
-## Installation
+## Reproduce the Chinese research pipeline
 
-Install the required dependencies:
+The research entry point uses **gemini-3-pro-preview**, the model recorded in the original source, with the original agent prompts and ordering. Google discontinued that particular preview. Live reruns require an OpenAI-compatible endpoint that serves the exact archived model ID. The client reports model errors without switching models.
 
-```bash
-conda create -n <your env name> python=3.10
-conda activate <your env name>
-pip install -r requirements.txt
-```
+Run commands from the repository root with Python 3.10. Use the reproduction dependencies for the CLI and local app. For real audio, install FFmpeg and the inference dependencies for the [bundled CosyVoice backend](CosyVoice-main/README.md). Set COSYVOICE_MODEL_DIR to the FunAudioLLM/CosyVoice2-0.5B checkpoint and COSYVOICE_MATCHA_DIR to the Matcha-TTS checkout if they are outside CosyVoice-main. The CUDA device can be selected through CUDA_VISIBLE_DEVICES.
 
-## Quickstart
+    python -m pip install -r requirements-repro.txt
+    export GEMINI_API_KEY='<your provider key>'
+    export GEMINI_BASE_URL='https://your-exact-model-provider.example/v1'
 
-- For Ollama users, you need to download the corresponding model and change the model in `ollama.generate` in the `utils.chat` file. Here is an example:
+For a full Chinese experiment with the original chapter corpus, use directories named by chapter number, each containing 原著-白话.txt. The script accepts any equivalent path supplied explicitly. Use a fresh output folder per audience so that global character history cannot leak across runs.
 
-```python
-ollama.generate(model="qwen2.5:72b-instruct", prompt=prompt_text, options={"num_ctx": 30720,"num_predict":-1})
-```
+    python AGENT_JWDS-master/Prompt/getScriptRes.py       --chapters-dir path/to/JWDS --output runs/paper-zh-teenagers       --language zh --audience teenagers -c {1..20}
 
-- For users of other api services, you need to fill in the `api_key` and `base_url` in `utils.chat`.
+For children and adults, change the audience and output directory. Batch processing sorts selected chapters before running agents. The output contains the original numbered intermediate files, the run configuration and input hash, the script, the voice map, and one casting history per batch.
 
-```python
-client = OpenAI(api_key="", base_url="")
-```
+To synthesize a chapter, point the audio command to the folder that contains 11_script_with_emotion.json and 12_role_voice_map.json. The command can also render archived files without Gemini access.
 
-- Then run the script:
-  Ensure your raw novel content is saved in `.txt` format and placed within the respective chapter folder (e.g., `1-第一章/原著-白话.txt`).
-  Use the `-c` argument to specify the chapter number(s) you want to process.
+    python CosyVoice-main/getAudio.py --run-dir 'runs/paper-zh-teenagers/1-出世与拜师'
 
-```bash
-python getScriptRes.py -c 1
-# To process multiple chapters simultaneously: python getScriptRes.py -c 1 2 3
-```
+The research corpus consists of the original Chinese chapters. The short bilingual examples below are authored integration fixtures. They do not contain the complete research corpus or the paper's archived scores.
 
-You'll get the generated manuscript files (including the structured script, emotional annotations, and role-voice mapping) in your corresponding output directory (e.g., `gen_teenagers`).
+## Bilingual generation and local editing
 
-For the audio generation section, this project utilizes CosyVoice 2 in zero-shot mode for multi-character speech synthesis based on extracted voice references. After the script is successfully generated, run the audio synthesis script:
+Generate from an English or Chinese novel directly. Language can be autodetected or set to zh or en. English instructions change the language of generated text and preserve the original agent steps and JSON schema. CosyVoice2 uses the same assigned speaker references for cross-lingual speech.
 
-```bash
-python getAudio.py
-```
+    python AGENT_JWDS-master/Prompt/getScriptRes.py       --input examples/en/novel.txt --output runs/en       --language auto --audience teenagers
+    python CosyVoice-main/getAudio.py --run-dir runs/en
 
-The final synthesized audio files will be saved in the same output directory as your generated scripts.
+To try real synthesis and playback with the two saved scripts, run:
+
+    python CosyVoice-main/getAudio.py --run-dir examples/zh --output runs/check-zh
+    python CosyVoice-main/getAudio.py --run-dir examples/en --output runs/check-en
+
+These hand-authored fixtures exercise speaker routing and audio rendering without calling the text model. For a fresh-clone audio and editing check, run python tests/check_workflow.py with FFmpeg available. Add --real to synthesize with the actual CosyVoice2 model.
+
+Start the local UI with python app.py. Upload a TXT or PDF document, or open **Load saved research outputs** and select both archived JSON files. You can select and edit a line, preview it, or assign another reference voice to a character. **Generate or update audio** reports which scenes were rendered and which were reused. Changing the UI state does not alter the original input files.
 
 ## Limitations
 

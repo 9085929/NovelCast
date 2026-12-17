@@ -2,7 +2,11 @@ import time
 from collections import defaultdict
 import re
 #from Children import *
-from Teenager import *
+from importlib import import_module
+from pathlib import Path
+
+from utils.chat import RESEARCH_MODEL, require_gemini_credentials
+from utils.document_language import OUTPUT_LANGUAGE, detect_document_language
 #from Adult import *
 import json
 import os
@@ -270,44 +274,72 @@ def save_or_load(file_path, func, *args, **kwargs):
         print(f"已保存缓存: {os.path.basename(file_path)}")
         time.sleep(5)  # 遵循原始代码的延时
         return result
-GLOBAL_HISTORY_PATH = "/home/qzh/data_hdd/home/qzh/qzh/KGW/CosyVoice-main/JWDS/global_character_history.json"
-def load_global_history():
-    if os.path.exists(GLOBAL_HISTORY_PATH):
-        with open(GLOBAL_HISTORY_PATH, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    return {}
+AUDIENCES = {"children": "Children", "teenagers": "Teenager", "adults": "Adult"}
 
-def save_global_history(history_data):
-    with open(GLOBAL_HISTORY_PATH, 'w', encoding='utf-8') as f:
-        json.dump(history_data, f, ensure_ascii=False, indent=4)
-def process_chapter(chapter_path, output_dir):
-    # 提取当前章节号 (假设文件夹格式为 "1-第一章" 或 "1_第一章")
-    folder_name = os.path.basename(os.path.dirname(chapter_path)) # 获取父文件夹名
+
+def load_global_history(path):
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def save_global_history(path, history):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(history, ensure_ascii=False, indent=4), encoding="utf-8")
+    temporary.replace(path)
+
+
+def process_chapter(chapter_path, output_dir, *, audience="teenagers", language="auto",
+                    chapter_number=None, history_path=None):
+    from hashlib import sha256
+
+    chapter_path = Path(chapter_path)
+    output_dir = Path(output_dir)
+    source = chapter_path.read_text(encoding="utf-8-sig")
+    if not source.strip():
+        raise ValueError(f"{chapter_path} is empty")
+    language = detect_document_language(source) if language == "auto" else language
+    match = re.match(r"^(\d+)(?:[-_]|$)", chapter_path.parent.name)
+    chapter_number = chapter_number or (int(match[1]) if match else 1)
+    history_path = Path(history_path) if history_path else output_dir / "character_history.json"
+    metadata = {
+        "model": RESEARCH_MODEL, "language": language, "audience": audience,
+        "chapter": chapter_number, "source_sha256": sha256(source.encode()).hexdigest(),
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    manifest = output_dir / "run.json"
+    if manifest.exists() and json.loads(manifest.read_text(encoding="utf-8")) != metadata:
+        raise ValueError(f"Choose a separate output directory for a different input or mode: {output_dir}")
+    if not (output_dir / "12_role_voice_map.json").is_file():
+        require_gemini_credentials()
+    manifest.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    token = OUTPUT_LANGUAGE.set(language)
     try:
-        current_chapter_num = int(re.split(r'[-_]', folder_name)[0])
-    except ValueError:
-        print(f"警告：无法从文件夹名 {folder_name} 解析章节号，默认设为 1")
-        current_chapter_num = 1
+        return _process_chapter(
+            source, str(chapter_path), output_dir, chapter_number, history_path,
+            import_module(AUDIENCES[audience]), language,
+        )
+    finally:
+        OUTPUT_LANGUAGE.reset(token)
 
+
+def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history_path, agents, language):
     print(f"\n{'='*20} 开始处理第 {current_chapter_num} 章 {'='*20}")
 
     if not os.path.exists(output_dir):
         os.makedirs(output_dir)
 
-    with open(chapter_path, 'r', encoding='utf-8') as f:
-        ori = f.read()
 
     # 1. 故事线 (不变)
     story_line_gemini = save_or_load(
         os.path.join(output_dir, '1_story_line.json'),
-        Extraction_Summary,
+        agents.Extraction_Summary,
         ori
     )
 
     char_file_path = os.path.join(output_dir, '2_characters.json')
     
     # 加载全局历史
-    global_history = load_global_history()
+    global_history = load_global_history(history_path)
     
     # --- 1. 构建“已知角色大全” (Global Known Characters) ---
     # 我们不仅需要上一章的，还需要之前所有章节出现过的角色
@@ -343,7 +375,7 @@ def process_chapter(chapter_path, output_dir):
     else:
         # 调用 AI 获取增量/变化
         print("正在分析本章角色变化...")
-        incremental_data = Extraction_Characters(ori, known_characters_list)
+        incremental_data = agents.Extraction_Characters(ori, known_characters_list)
         
         updates = incremental_data.get("变化或新增角色", [])
         active_chapter_roles = incremental_data.get("本章出场角色名列表", [])
@@ -390,7 +422,7 @@ def process_chapter(chapter_path, output_dir):
         
         # 6. 更新全局历史文件 (必须保存全量 full_char_list，供下一章使用)
         global_history[str(current_chapter_num)] = full_char_list
-        save_global_history(global_history)
+        save_global_history(history_path, global_history)
         print(f"全局历史已更新：第 {current_chapter_num} 章存档完毕 (全库共 {len(full_char_list)} 个角色)。")
         
         time.sleep(5)
@@ -409,7 +441,7 @@ def process_chapter(chapter_path, output_dir):
     # 3. 改编大纲生成
     script_structure_gemini = save_or_load(
         os.path.join(output_dir, '3_script_structure.json'),
-        Script_Structure_Planning,
+        agents.Script_Structure_Planning,
         ori, story_line_gemini,character_list_str
     )
 
@@ -439,7 +471,7 @@ def process_chapter(chapter_path, output_dir):
                  with open(scene_dialogue_path, 'r', encoding='utf-8') as f:
                     result = json.load(f)
             else:
-                result = Dialogue_Generation(
+                result = agents.Dialogue_Generation(
                     ori, 
                     character_list_str, 
                     tmp_structure, 
@@ -484,7 +516,7 @@ def process_chapter(chapter_path, output_dir):
                 tmp_dialogue = dialogue_to_annotated_string_by_scene(current_dialogue)
                 result = save_or_load(
                     scene_narration_path,
-                    Narration_Generation,
+                    agents.Narration_Generation,
                     ori, tmp_structure, tmp_dialogue
                 )
                 narration_gemini['剧本'].append(result)
@@ -508,7 +540,7 @@ def process_chapter(chapter_path, output_dir):
     # 直接调用保存，覆盖旧文件
     continuity_script = save_or_load(
         continuity_script_path,
-        Scene_Continuity_Enhancer,
+        agents.Scene_Continuity_Enhancer,
         script_structure_str, pre_script_str
     )
     # 将连续性增强后的剧本作为后续步骤的基础
@@ -532,7 +564,7 @@ def process_chapter(chapter_path, output_dir):
             
             result = save_or_load(
                 scene_conflict_path,
-                Conflict_Escalation,
+                agents.Conflict_Escalation,
                 tmp_script_structure, character_list_str, tmp_script
             )
             script_conflict_escalation_gemini['剧本'].append(result)
@@ -556,7 +588,7 @@ def process_chapter(chapter_path, output_dir):
             tmp_script = json.dumps(script, indent=4, ensure_ascii=False)
             result = save_or_load(
                 scene_proofread_path,
-                Proofreader,
+                agents.Proofreader,
                 ori, tmp_script_structure, tmp_script, character_list_str
             )
             # 记录场景ID以便对应
@@ -599,7 +631,7 @@ def process_chapter(chapter_path, output_dir):
             
             result = save_or_load(
                 scene_refined_path,
-                Script_Revision,
+                agents.Script_Revision,
                 ori, tmp_script_structure, tmp_script, tmp_feedback
             )
             refine_script['剧本'].append(result)
@@ -633,7 +665,7 @@ def process_chapter(chapter_path, output_dir):
             tmp_character2 = json.dumps(tmp_character, indent=4, ensure_ascii=False)
             result = save_or_load(
                 scene_emotion_path,
-                Emotional_Guidance,
+                agents.Emotional_Guidance,
                 tmp_character2, str_script
             )
             Emotion['语气标注'].append(result)
@@ -642,13 +674,19 @@ def process_chapter(chapter_path, output_dir):
 
     # 12. 将语气与剧本结合
     script_with_emotion = combine_script_and_emotion(refine_script2, Emotion)
+    if language == "en":
+        for scene in script_with_emotion['剧本']:
+            for line in scene['场景剧本']:
+                if line['角色'].strip().casefold() in {'narrator', 'narration'}:
+                    line['角色'] = '旁白'
+        script_with_emotion['语言'] = 'en'
     with open(os.path.join(output_dir, '11_script_with_emotion.json'), 'w', encoding='utf-8') as f:
         json.dump(script_with_emotion, f, ensure_ascii=False, indent=4)
 
     # 13. 角色声音配对
     role_voice_map = save_or_load(
         os.path.join(output_dir, '12_role_voice_map.json'),
-        Role_Voice_Map,
+        agents.Role_Voice_Map,
         final_chapter_characters, 
         script_with_emotion,
         global_history=global_history  # <--- 传入之前加载的那个 global_character_history.json 内容
@@ -671,83 +709,53 @@ def process_chapter(chapter_path, output_dir):
         # 步骤C: 保存回硬盘 (GLOBAL_HISTORY_PATH)
         # 这样下一章加载 global_history 时，就能看到这一章的“配对声音”字段了
         if updated_count > 0:
-            save_global_history(global_history)
+            save_global_history(history_path, global_history)
             print(f"已更新全局历史库：第 {current_chapter_num} 章已补充 {updated_count} 个角色的音色信息。")
 
     print(f"{'-'*20} 完成章节处理: {chapter_path} {'-'*20}\n")
     return role_voice_map
 
 
-if __name__ == '__main__':
-    # 1. 设置命令行参数解析器
-    parser = argparse.ArgumentParser(description="处理《西游记》章节，生成音频剧本所需文件。")
-    # modification: 添加 nargs='+' 允许接收多个整数，例如 -c 4 5 6
-    parser.add_argument(
-        '-c', '--chapter',
-        type=int,
-        nargs='+', 
-        help="指定要单独处理的章节编号（可指定多个，空格分隔）。如果未提供，则按顺序处理所有章节。"
-    )
+def main():
+    parser = argparse.ArgumentParser(description="Run the NovelCast research agent pipeline.")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--input", type=Path, help="One UTF-8 text document.")
+    source.add_argument("--chapters-dir", type=Path, help="Directory of numbered chapter folders.")
+    parser.add_argument("-c", "--chapter", type=int, nargs="+", help="Chapter numbers to process.")
+    parser.add_argument("--chapter-file", default="原著-白话.txt")
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--audience", choices=AUDIENCES, default="teenagers")
+    parser.add_argument("--language", choices=("auto", "zh", "en"), default="auto")
     args = parser.parse_args()
-
-    # --- 基本路径设置 ---
-    base_dir = "/home/qzh/data_hdd/home/qzh/qzh/KGW/CosyVoice-main/JWDS"
-    
-    # 2. 获取并排序所有章节文件夹
     try:
-        all_subfolders = sorted(
-            [d for d in os.listdir(base_dir) if os.path.isdir(os.path.join(base_dir, d))],
-            key=lambda x: int(x.split('-')[0]) # 按文件夹名前的数字排序
-        )
-    except (FileNotFoundError, ValueError) as e:
-        print(f"错误：无法在目录 {base_dir} 中找到或解析章节文件夹。请检查路径和文件夹命名格式（如 '1-第一章'）。")
-        print(f"具体错误: {e}")
-        exit()
+        if args.input:
+            if args.chapter:
+                parser.error("-c requires --chapters-dir")
+            process_chapter(args.input, args.output, audience=args.audience, language=args.language)
+            return
+        chapters = {}
+        for folder in args.chapters_dir.iterdir():
+            match = re.match(r"^(\d+)(?:[-_]|$)", folder.name)
+            if folder.is_dir() and match:
+                chapter = int(match[1])
+                if chapter in chapters:
+                    raise ValueError(f"Duplicate chapter number {chapter}")
+                chapters[chapter] = folder
+        selected = sorted(set(args.chapter or chapters))
+        if not selected:
+            raise ValueError(f"No numbered chapters in {args.chapters_dir}")
+        for chapter in selected:
+            folder = chapters.get(chapter)
+            if folder is None or not (folder / args.chapter_file).is_file():
+                raise ValueError(f"Chapter {chapter} is missing {args.chapter_file}")
+        for chapter in selected:
+            folder = chapters[chapter]
+            process_chapter(folder / args.chapter_file, args.output / folder.name,
+                            audience=args.audience, language=args.language, chapter_number=chapter,
+                            history_path=args.output / "character_history.json")
+    except (OSError, RuntimeError, ValueError) as exc:
+        parser.exit(1, f"NovelCast: {exc}\n")
 
-    # 3. 根据用户输入决定要处理的文件夹列表
-    folders_to_process = []
-    
-    if args.chapter is not None:
-        # --- 指定章节模式 (支持多章) ---
-        target_chapter_nums = args.chapter # 现在这是一个列表，例如 [4, 5]
-        print(f"*** 已选择指定章节模式：将处理章节 {target_chapter_nums} ***")
-        
-        # 遍历所有文件夹，如果该文件夹编号在目标列表中，则加入处理队列
-        for folder in all_subfolders:
-            try:
-                folder_num = int(folder.split('-')[0])
-                if folder_num in target_chapter_nums:
-                    folders_to_process.append(folder)
-            except (ValueError, IndexError):
-                continue
-        
-        # 检查是否有未找到的章节
-        found_nums = [int(f.split('-')[0]) for f in folders_to_process]
-        missing = set(target_chapter_nums) - set(found_nums)
-        if missing:
-            print(f"警告：未找到以下章节对应的文件夹: {missing}")
-            
-        if not folders_to_process:
-            print("错误：未找到任何指定的章节文件夹，程序退出。")
-            exit()
-            
-    else:
-        # --- 顺序模式 (默认) ---
-        folders_to_process = all_subfolders
-        print(f"*** 已选择顺序模式：将检查并处理所有 {len(folders_to_process)} 个章节 ***")
 
-    # 4. 遍历并处理选定的文件夹
-    for folder_name in folders_to_process:
-        chapter_folder_path = os.path.join(base_dir, folder_name)
-        ori_path = os.path.join(chapter_folder_path, "原著-白话.txt")
-        #utput_dir = os.path.join(chapter_folder_path, "gen_results")
-        output_dir = os.path.join(chapter_folder_path, "gen_teenagers")
-        #output_dir = os.path.join(chapter_folder_path, "gen_adult")
-        
-        if os.path.exists(ori_path):
-            # 调用主处理函数
-            process_chapter(ori_path, output_dir)
-        else:
-            print(f"警告: 在文件夹 {folder_name} 中未找到 '原著-白话.txt' 文件，已跳过。")
-
-            
+if __name__ == "__main__":
+    main()

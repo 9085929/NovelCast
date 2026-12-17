@@ -7,7 +7,7 @@ import os
 # 自动获取当前目录路径
 current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(current_dir)
-from utils.chat import Gemini_Generate_Json,QwenPLUS_Generate_JSON
+from utils.chat import Gemini_Generate_Json
 import json
 from collections import defaultdict
 import time
@@ -789,7 +789,7 @@ def Role_Voice_Map(nameJson, script, global_history=None):
 
     # 加载音色库
     try:
-        json_path = r'/home/qzh/data_hdd/home/qzh/qzh/KGW/CosyVoice-main/AGENT_JWDS-master/Voices/merged_lol_data_xiyou_1028.json'
+        json_path = Path(__file__).resolve().parents[1] / "Voices" / "merged_lol_data_xiyou_1028.json"
         with open(json_path, 'r', encoding='utf-8') as f:
             voice_library_json = json.load(f)
     except Exception as e:

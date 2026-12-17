@@ -1,244 +1,163 @@
-import os
-import sys
+"""Render saved NovelCast scripts and reuse unchanged scene audio."""
+import argparse
+from hashlib import sha256
 import json
+from pathlib import Path, PureWindowsPath
+import sys
 import time
-import re
-from pydub import AudioSegment
-from pydub.exceptions import CouldntDecodeError
 
-# --- 路径配置 (请根据您的实际环境确认) ---
-COSYVOICE_ROOT = "/home/qzh/data_hdd/home/qzh/qzh/KGW/CosyVoice-main/CosyVoice-main"
-sys.path.insert(0, COSYVOICE_ROOT)
-sys.path.insert(0, os.path.join(COSYVOICE_ROOT, "cosyvoice/third_party/Matcha-TTS"))
-VOICES_JSON_PATH = r"/home/qzh/data_hdd/home/qzh/qzh/KGW/CosyVoice-main/AGENT_JWDS-master/Voices/merged_lol_data_xiyou_1028.json"
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "AGENT_JWDS-master" / "Prompt"))
 
-# 导入CosyVoice的核心TTS生成函数
-from cosyvoice.run_Script import generate_tts
+from cosyvoice.run_Script import generate_tts, model_directory
+from utils.document_language import HAN_CHARACTERS
+from utils.script_editor import join_scene_audio, render_scene, scene_audio_plan
 
-class VoiceNotFoundError(KeyError):
-    pass
+VOICE_LIBRARY = ROOT / "Timbre_Library"
+VOICE_MANIFEST = ROOT / "AGENT_JWDS-master" / "Voices" / "merged_lol_data_xiyou_1028.json"
+SCRIPT_FILE = "11_script_with_emotion.json"
+CAST_FILE = "12_role_voice_map.json"
 
-# --- 辅助函数 ---
 
-def normalize_audio(audio_path, target_dbfs=-20.0):
-    try:
-        audio = AudioSegment.from_file(audio_path)
-        if len(audio) == 0:
-            print(f"[WARNING] Audio file {audio_path} is empty. Skipping normalization.")
-            return
-        change_in_dbfs = target_dbfs - audio.dBFS
-        normalized_audio = audio.apply_gain(change_in_dbfs)
-        normalized_audio.export(audio_path, format="wav")
-    except CouldntDecodeError:
-        print(f"[ERROR] Could not decode audio file: {audio_path}. It might be corrupted or in an unsupported format.")
-    except Exception as e:
-        print(f"[ERROR] Could not normalize audio file {audio_path}: {e}")
+def load_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
-def get_voice_options_and_paths_from_json(json_path):
-    voice_name_to_data = {}
-    if not os.path.exists(json_path):
-        print(f"[警告] 音色库文件未找到: {json_path}")
-        return voice_name_to_data
-    try:
-        with open(json_path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-    except Exception as e:
-        print(f"[错误] 解析JSON文件 '{json_path}' 失败: {e}")
-        return voice_name_to_data
 
-    # 直接使用 Key 作为名字
-    for character_full_name, voice_info in data.items():
-        if "音频" in voice_info and isinstance(voice_info["音频"], list) and len(voice_info["音频"]) > 0:
-            voice_name_to_data[character_full_name] = voice_info
-        else:
-            print(f"[警告] JSON中角色 '{character_full_name}' 的条目缺少'音频'列表或列表为空。")
-    return voice_name_to_data
+def speaker_id(role):
+    role = role.strip()
+    return "旁白" if role.casefold() in {"narrator", "narration", "旁白"} else role.casefold()
 
-# CosyVoice的TTS接口函数
-def get_audio_path(filenameState, final_script):
-    return generate_tts(filenameState, final_script)
 
-# ------------------------------------------------------------------
-# --- 全新重构的核心处理函数 ---
-# ------------------------------------------------------------------
-def tts_process(generated_script, character_voice, filenameState, output_dir):
-    # 1. 准备工作：加载角色配置，构建包含所有句子信息的元数据列表
-    run_timestamp = int(time.time())
-    print(f"[INFO] Using unique run ID: {run_timestamp} to bust any potential cache.")
+def reference_path(value, library):
+    parts = PureWindowsPath(value.replace("/", "\\")).parts
+    if "Timbre_Library" in parts:
+        parts = parts[parts.index("Timbre_Library") + 1:]
+    elif PureWindowsPath(value).is_absolute() or Path(value).is_absolute():
+        raise ValueError(f"Reference is outside the Timbre_Library: {value}")
+    path = library.joinpath(*parts).resolve()
+    if not path.is_relative_to(library.resolve()):
+        raise ValueError(f"Reference is outside the Timbre_Library: {value}")
+    return path
 
-    # 构建角色名称到配对声音Key的映射
-    role_to_voice_name = {item["角色名称"]: item["配对声音"] for item in character_voice.get("角色声音配对", [])}
-    default_narrator_voice = role_to_voice_name.get("旁白")
-    script_data = generated_script.get("剧本", [])
 
-    final_script_metadata = []
-    for item in script_data:
-        for scene_script in item['场景剧本']:
-            content = scene_script.get('内容', '').strip()
-            if not content: continue
-            
-            speaker = scene_script['角色']
-            voice_name = role_to_voice_name.get(speaker, default_narrator_voice)
-            
-            if not voice_name or voice_name not in voice_data_map:
-                print(f"[Warning] 角色 '{speaker}' 对应的音色 '{voice_name}' 未在音色库中找到，尝试使用旁白音色。")
-                voice_name = default_narrator_voice
-                if not voice_name or voice_name not in voice_data_map:
-                      print(f"[Error] 角色 '{speaker}' 无可用音色，跳过此句。")
-                      continue
-            
-            voice_info = voice_data_map[voice_name]
-            available_samples = voice_info.get("音频")
-            if not available_samples:
-                print(f"[Error] 音色 '{voice_name}' 没有可用的音频样本，跳过。")
+def load_voices(manifest=VOICE_MANIFEST, library=VOICE_LIBRARY):
+    voices = {}
+    for voice, profile in load_json(manifest).items():
+        for reference in profile.get("音频", []):
+            path = reference_path(reference["路径"], Path(library))
+            if path.is_file() and reference.get("文本"):
+                voices[voice] = {"音频路径": str(path), "ASR文本": reference["文本"]}
+                break
+    return voices
+
+
+def prepare_speech(script, cast, voices):
+    mapping = {speaker_id(row["角色名称"]): row["配对声音"] for row in cast["角色声音配对"]}
+    aliases = cast.get("剧本角色映射", {})
+    language = script.get("语言", "zh")
+    result = []
+    for index, scene in enumerate(script["剧本"]):
+        for line in scene["场景剧本"]:
+            content = line["内容"].strip()
+            if not content:
                 continue
-            
-            reference_audio = available_samples[0]
-            
-            final_script_metadata.append({
-                '内容': content,
-                '语音ID': voice_name,
-                '音频路径': reference_audio["路径"],
-                'ASR文本': reference_audio["文本"]
-            })
-
-    # 2. 核心逻辑：逐句生成，强制停顿
-    temp_files = []
-    
-    # 【修改点 1】初始化一个列表，而不是空的 AudioSegment
-    audio_segments_list = [] 
-    
-    # === 配置停顿时间 (毫秒) ===
-    PAUSE_BETWEEN_SENTENCES = 100 
-    silence_segment = AudioSegment.silent(duration=PAUSE_BETWEEN_SENTENCES) # 预先生成静音段
-
-    print("\n[INFO] Starting audio generation with SENTENCE-BY-SENTENCE strategy (Anti-Run-On)...")
-    i = 0
-    block_index = 0
-
-    while i < len(final_script_metadata):
-        start_metadata = final_script_metadata[i]
-        current_speaker_id = start_metadata['语音ID']
-        current_reference_audio_path = start_metadata['音频路径']
-        
-        first_line = start_metadata['内容']
-        text_corrections = {
-            "玄奘": "玄葬",        # 强制修正 'bao' -> 'zang' (利用同音字)
-            # "孙悟空": "孙悟 空", # 示例：如果觉得这三个字念太快，加个空格缓冲
-            # "挑剔": "挑tī",      # 示例：部分生僻字注音
-        }
-
-        # 执行替换
-        for original_text, fixed_text in text_corrections.items():
-            if original_text in first_line:
-                # 只有当它不是“陈玄奘”这种全名时才替换（可选，因为陈玄脏读音也对，这里简单粗暴全替换即可）
-                # 为了日志清晰，打印一下
-                print(f"    [Auto-Fix] Replacing '{original_text}' with '{fixed_text}' to fix pronunciation.")
-                first_line = first_line.replace(original_text, fixed_text)
-        first_line = first_line.rstrip("。！？… ，") + "。" 
-        
-        text_block = [first_line]
-        j = i + 1 
-        full_text_for_block = text_block[0]
-        
-        if not full_text_for_block.endswith("……"):
-             pass 
-        
-        print(f"  -> Generating sentence {block_index + 1}: {full_text_for_block[:30]}...")
-
-        block_script_line = {
-            '内容': full_text_for_block,
-            '语音ID': current_speaker_id,
-            '音频路径': current_reference_audio_path,
-            'ASR文本': start_metadata['ASR文本']
-        }
-        
-        block_filename = f"{filenameState}_sent_{run_timestamp}_{block_index}"
-        
-        # 调用TTS
-        segment_audio_path = get_audio_path(block_filename, [block_script_line])
-        
-        # e. 处理生成的音频
-        if segment_audio_path and os.path.exists(segment_audio_path) and os.path.getsize(segment_audio_path) > 1024:
-            normalize_audio(segment_audio_path)
-            try:
-                segment_audio = AudioSegment.from_file(segment_audio_path)
-                
-                # 【修改点 2】不要用 +=，而是 append 到列表
-                audio_segments_list.append(segment_audio)
-                
-                temp_files.append(segment_audio_path)
-                print(f"     [SUCCESS] Sentence generated.")
-            except Exception as e:
-                print(f"     [ERROR] Could not load generated audio file {segment_audio_path}: {e}")
-        else:
-            print(f"     [ERROR] Failed to generate audio for: '{full_text_for_block[:20]}...'")
-
-        # 【修改点 3】将静音也 append 到列表
-        audio_segments_list.append(silence_segment)
-
-        i = j
-        block_index += 1
-
-    # 3.收尾工作
-    # 【修改点 4】检查列表是否为空
-    if not audio_segments_list:
-        print("[ERROR] No audio segments were generated.")
-        return None
-
-    print(f"\n[INFO] Merging all audio segments...")
-    
-    # 【修改点 5】使用 sum 函数一次性合并列表（极快），初始值为 empty
-    # 注意：sum 的第一个参数是列表，第二个参数是起始值（AudioSegment.empty()）
-    final_audio = sum(audio_segments_list, AudioSegment.empty())
-
-    final_output_path = os.path.join(output_dir, f"{filenameState}_tts_cosyvoice_final.wav")
-    print(f"[INFO] Exporting final audio...")
-    final_audio.export(final_output_path, format="wav")
-    print(f"\n[SUCCESS] Saved to: {final_output_path}")
-    
-    print("[INFO] Cleaning up temporary segment files...")
-    for temp_file in temp_files:
-        try: os.remove(temp_file)
-        except: pass
-    
-    return final_output_path
+            role = speaker_id(line["角色"])
+            role = speaker_id(aliases.get(role, role))
+            voice = mapping.get(role)
+            if voice not in voices:
+                raise ValueError(f"Assign an available reference voice to {line['角色']!r} before rendering.")
+            if language == "en" and HAN_CHARACTERS.search(content):
+                raise ValueError(f"Scene {index + 1} has Chinese text in an English script.")
+            if language == "zh":
+                content = content.replace("玄奘", "玄葬").rstrip("。！？… ，") + "。"
+            result.append({**voices[voice], "内容": content, "语音ID": voice,
+                           "语言": language, "场景索引": index})
+    if not result:
+        raise ValueError("The script has no spoken lines.")
+    return result
 
 
-# --- 主程序入口 (保持不变) ---
-if __name__ == '__main__':
-    # --- 您的全局变量和路径 ---
-    voice_data_map = get_voice_options_and_paths_from_json(VOICES_JSON_PATH)
+def _synthesize_scene(filename, lines):
+    """Retain the research renderer's per-line loudness and pauses."""
+    from pydub import AudioSegment
+    from tempfile import NamedTemporaryFile
 
-    base_dir = "/home/qzh/data_hdd/home/qzh/qzh/KGW/CosyVoice-main/JWDS"
-    start_chapter, end_chapter = 8, 8
-    
-    
-    folder_map = {}
+    segments = []
+    for line in lines:
+        temporary = Path(generate_tts(filename, [line]))
+        try:
+            speech = AudioSegment.from_wav(temporary)
+            if speech.dBFS != float("-inf"):
+                speech = speech.apply_gain(-20 - speech.dBFS)
+            segments.extend((speech, AudioSegment.silent(duration=100, frame_rate=speech.frame_rate)))
+        finally:
+            temporary.unlink(missing_ok=True)
+    final = sum(segments, AudioSegment.empty())
+    with NamedTemporaryFile(suffix=".wav", delete=False) as stream:
+        output = Path(stream.name)
     try:
-        folder_map = {int(d.split('-')[0]): d for d in os.listdir(base_dir) if os.path.isdir(os.path.join(base_dir, d)) and d.split('-')[0].isdigit()}
-    except (ValueError, IndexError): pass
-    
-    for chapter in range(start_chapter, end_chapter + 1):
-        if chapter not in folder_map:
-            print(f"[警告] 未找到章节 {chapter} 对应的文件夹，跳过！")
-            continue
-        
-        folder_name = folder_map[chapter]
-        #gen_results_dir = os.path.join(base_dir, folder_name, "gen_results") 
-        gen_results_dir = os.path.join(base_dir, folder_name, "gen_teenagers")
-        #gen_results_dir = os.path.join(base_dir, folder_name, "gen_adult") 
-        script_path = os.path.join(gen_results_dir,'11_script_with_emotion.json')
-        character_path = os.path.join(gen_results_dir, '12_role_voice_map.json')
-        
-        if os.path.exists(script_path) and os.path.exists(character_path):
-            with open(script_path, 'r', encoding='utf-8') as f: script = json.load(f)
-            with open(character_path, 'r', encoding='utf-8') as f2: character = json.load(f2)
-            try:
-                tts_process(script, character, folder_name, gen_results_dir)
-            except VoiceNotFoundError as e:
-                print(f"[错误] 生成 {folder_name} 时出错：{e}，跳过该章！")
-            except Exception as e:
-                print(f"[严重错误] 在处理 {folder_name} 时发生未知异常: {e}")
+        final.export(output, format="wav")
+    except Exception:
+        output.unlink(missing_ok=True)
+        raise
+    return output
+
+
+def render_script(script, cast, output, voices=None, *, synthesize=None):
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    lines = prepare_speech(script, cast, load_voices() if voices is None else voices)
+    render = synthesize or _synthesize_scene
+    checkpoint = model_directory()
+    model_file = checkpoint / "llm.pt"
+    stamp = model_file.stat().st_mtime_ns if model_file.exists() else 0
+    identifier = sha256(f"v1:{checkpoint}:{stamp}".encode()).hexdigest()[:16]
+    cache = output / ".scenes" / identifier
+    cache.mkdir(parents=True, exist_ok=True)
+    changed = []
+    reused = []
+    start = time.monotonic()
+    plan = scene_audio_plan(lines, cache)
+    for target, scene_lines in plan:
+        index = scene_lines[0]["场景索引"]
+        label = script["剧本"][index].get("场景", index + 1)
+        if target.is_file():
+            reused.append(label)
         else:
-            print(f"[警告] 文件夹 {gen_results_dir} 中缺少 '11_script_with_emotion.json' 或 '12_role_voice_map.json' 文件，跳过！")
+            render_scene(target, scene_lines, render)
+            changed.append(label)
+    final = join_scene_audio(plan, "novelcast", output)
+    return final, {"regenerated": changed, "reused": reused, "seconds": round(time.monotonic() - start, 2)}
+
+
+def preview_line(script, cast, scene, line, voices):
+    source = script["剧本"][scene]
+    selected = {"剧本": [{**source, "场景剧本": [source["场景剧本"][line]]}],
+                "语言": script.get("语言", "zh")}
+    return _synthesize_scene("preview", prepare_speech(selected, cast, voices))
+
+
+def tts_process(generated_script, character_voice, filenameState, output_dir):
+    path, _ = render_script(generated_script, character_voice, output_dir)
+    return str(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run-dir", required=True, type=Path)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--voice-manifest", type=Path, default=VOICE_MANIFEST)
+    parser.add_argument("--voice-library", type=Path, default=VOICE_LIBRARY)
+    args = parser.parse_args()
+    try:
+        audio, report = render_script(load_json(args.run_dir / SCRIPT_FILE),
+                                     load_json(args.run_dir / CAST_FILE),
+                                     args.output or args.run_dir,
+                                     load_voices(args.voice_manifest, args.voice_library))
+    except (OSError, RuntimeError, ValueError) as exc:
+        parser.exit(1, f"NovelCast audio: {exc}\n")
+    print(json.dumps({"audio": str(audio), **report}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
