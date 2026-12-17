@@ -1,12 +1,22 @@
-This repo is the implementation of "NovelCast: Transforming Diegetic Novels into Mimetic Audio Dramas via Multi-Agent Collaboration".
+# NovelCast
+
+NovelCast uses semantic voice casting to give characters consistent voices across chapters. It matches character descriptions to reference recordings and reuses those assignments when characters return. The wider pipeline adapts novels into multi-character audio dramas for children, teenagers, and adults.
 
 [Try the live NovelCast demo on AI4Reading](https://www.ai4reading.top/#/novel-tts).
 
-## Introduction
+## Semantic Voice Casting
 
-The Novel-to-Podcast Framework is a multi-agent collaboration system designed to transform raw novel texts into structured, engaging audio dramas and high-quality podcast outputs tailored to specific audiences (e.g., children, teenagers, or adults). By simulating the workflow of human screenwriters and directors, this framework automates complex processes such as global plot analysis, iterative scene creation, script revision, and audio preparation. Specialized agents—including Plot Analysts, Character Consultants, Dialogue Writers, Script Proofreaders, and Dubbing Directors—are employed to address specific challenges at each stage, ensuring narrative tension, structural coherence, and age-appropriate engagement in the final script. Additionally, a multidimensional timbre library and cutting-edge Text-to-Speech (TTS) engine further enhance the auditory experience by assigning and synthesizing expressive character voices.
+![NovelCast voice casting workflow, from a character description and reference voice library to a persistent voice assignment and synthesized audio](pic/semantic_voice_casting.png)
 
-![Agent Framework](https://github.com/9085929/NovelCast/raw/main/pic/agent_framework.png)
+1. **Build voice profiles.** An LLM derives a target voice profile from each character description. Target profiles and reference recordings share six attributes covering gender, age, pitch, vocal weight, warmth, and texture.
+2. **Match characters to reference voices.** The Casting Director compares target and reference profiles in the shared attribute space and assigns a reference voice to each new character.
+3. **Reuse voices across chapters.** A persistent casting history records character-to-voice assignments so recurring characters retain the same voice. CosyVoice2 synthesizes the script using the selected reference recordings and utterance-level expressive annotations.
+
+## End-to-End Framework
+
+![NovelCast framework showing audience-constrained narrative planning, state-aware script generation, and continuity refinement and audio preparation](pic/novelcast_framework.png)
+
+NovelCast first produces scene plans and character profiles for the selected audience. It then drafts and revises dialogue and narration scene by scene, carrying context from one scene to the next. During audio preparation, it refines continuity across scenes, annotates each utterance for delivery, and casts character voices before synthesis.
 
 ## Installation
 
@@ -15,7 +25,7 @@ Install the required dependencies:
 ```bash
 conda create -n <your env name> python=3.10
 conda activate <your env name>
-pip install -r requirement.txt
+pip install -r requirements.txt
 ```
 
 ## Quickstart
