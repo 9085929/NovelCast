@@ -60,11 +60,11 @@ class CosyVoiceFrontEnd:
         else:
             self.spk2info = {}
         self.allowed_special = allowed_special
-        self.use_ttsfrd = use_ttsfrd
+        default_ttsfrd = os.path.join(os.path.dirname(campplus_model), '..', 'CosyVoice-ttsfrd', 'resource')
+        ttsfrd_path = os.environ.get('COSYVOICE_TTSFRD_DIR', default_ttsfrd)
+        self.use_ttsfrd = use_ttsfrd and os.path.isdir(ttsfrd_path)
         if self.use_ttsfrd:
             self.frd = ttsfrd.TtsFrontendEngine()
-            ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
-            ttsfrd_path = '/home/qzh/data_hdd/home/qzh/qzh/KGW/CosyVoice-main/CosyVoice-main/pretrained_models/CosyVoice-ttsfrd/resource'
             assert self.frd.initialize(ttsfrd_path) is True, 'failed to initialize ttsfrd resource'
             self.frd.set_lang_type('pinyinvg')
         else:

@@ -33,7 +33,7 @@ def check_language(language, render_backend, root):
     assert len({line["语音ID"] for line in audio_lines}) == 3
     assert len({line["音频路径"] for line in audio_lines}) == 3
 
-    output = root / language
+    output = root / ("cosyvoice" if render_backend is None else "stand-in") / language
     final, first = render_script(script, cast, output, voices, synthesize=render_backend)
     assert first["regenerated"] == [1, 2] and first["reused"] == []
     with wave.open(str(final), "rb") as wav:
