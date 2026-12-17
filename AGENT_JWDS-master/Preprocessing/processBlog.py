@@ -1,9 +1,8 @@
 from openai import OpenAI
 import json
 import os
-client2= OpenAI(api_key="sk-1bcd44d6982c405ca22ea23e8d6c38c2", base_url="https://api.deepseek.com")
-client_qwen = OpenAI(api_key="sk-75be6cb9e1b746878dced094fad65152", base_url="https://dashscope.aliyuncs.com/compatible-mode/v1")
 def Deepseek_Generate_onechat(prompt_text,system_text):
+    client2 = OpenAI(api_key=os.environ["DEEPSEEK_API_KEY"], base_url="https://api.deepseek.com")
     prompt_text = prompt_text.replace('\n\n', '\n')
     if system_text == '':
         response = client2.chat.completions.create(model='deepseek-chat', messages=[
