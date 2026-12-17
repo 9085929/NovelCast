@@ -92,7 +92,7 @@ def _synthesize_scene(filename, lines):
             segments.extend((speech, AudioSegment.silent(duration=100, frame_rate=speech.frame_rate)))
         finally:
             temporary.unlink(missing_ok=True)
-    final = sum(segments, AudioSegment.empty())
+    final = sum(segments, AudioSegment.empty()).set_channels(1).set_sample_width(2)
     with NamedTemporaryFile(suffix=".wav", delete=False) as stream:
         output = Path(stream.name)
     try:
@@ -111,7 +111,7 @@ def render_script(script, cast, output, voices=None, *, synthesize=None):
     checkpoint = model_directory()
     model_file = checkpoint / "llm.pt"
     stamp = model_file.stat().st_mtime_ns if model_file.exists() else 0
-    identifier = sha256(f"v1:{checkpoint}:{stamp}".encode()).hexdigest()[:16]
+    identifier = sha256(f"v2:{checkpoint}:{stamp}".encode()).hexdigest()[:16]
     cache = output / ".scenes" / identifier
     cache.mkdir(parents=True, exist_ok=True)
     changed = []

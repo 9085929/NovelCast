@@ -22,7 +22,7 @@ NovelCast first produces scene plans and character profiles for the selected aud
 
 The research entry point uses **gemini-3-pro-preview**, the model recorded in the original source, with the original agent prompts and ordering. Google discontinued that particular preview. Live reruns require an OpenAI-compatible endpoint that serves the exact archived model ID. The client reports model errors without switching models.
 
-Run commands from the repository root with Python 3.10. Use the reproduction dependencies for the CLI and local app. For real audio, install FFmpeg and the inference dependencies for the [bundled CosyVoice backend](CosyVoice-main/README.md). Set COSYVOICE_MODEL_DIR to the FunAudioLLM/CosyVoice2-0.5B checkpoint and COSYVOICE_MATCHA_DIR to the Matcha-TTS checkout if they are outside CosyVoice-main. The CUDA device can be selected through CUDA_VISIBLE_DEVICES.
+Run commands from the repository root with Python 3.10. Use the reproduction dependencies for the CLI and local app. For real audio, install FFmpeg and the inference dependencies for the [bundled CosyVoice backend](CosyVoice-main/README.md). Set COSYVOICE_MODEL_DIR to the FunAudioLLM/CosyVoice2-0.5B checkpoint and COSYVOICE_MATCHA_DIR to the Matcha-TTS checkout if they are outside CosyVoice-main. If using the optional TTSFRD package, COSYVOICE_TTSFRD_DIR can point to its resource directory. The CUDA device can be selected through CUDA_VISIBLE_DEVICES.
 
     python -m pip install -r requirements-repro.txt
     export GEMINI_API_KEY='<your provider key>'
