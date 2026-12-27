@@ -15,7 +15,7 @@ python -m pip install -r requirements-repro.txt
 python app.py
 ```
 
-Open [http://127.0.0.1:7860](http://127.0.0.1:7860). In **Load saved research outputs**, choose both JSON files from `examples/zh` or `examples/en` and select **Generate or load script**. The two examples support script inspection, line editing, and changing voices. Install CosyVoice2 and FFmpeg to preview and render speech. Generating from a new chapter also requires access to the original Gemini preview checkpoint.
+Open [http://127.0.0.1:7860](http://127.0.0.1:7860). The Production Studio supports chapter analysis, scene plans, character profiles, script generation, reference voice audition, line editing and audio rendering. The Playback tab organizes local chapter audio by novel and audience edition. In **Load saved research outputs**, choose both JSON files from `examples/zh` or `examples/en` and select **Load script and cast**. Install CosyVoice2 and FFmpeg for synthesis. Generating a new chapter requires a configured text model.
 
 [Detailed setup, research workflow, and verification results](https://github.com/9085929/NovelCast/blob/reproducible-novelcast/docs/REPRODUCIBILITY.md).
 
