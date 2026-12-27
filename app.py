@@ -245,9 +245,11 @@ def play_chapter(title, edition, chapter):
 def publish_chapter(audio, title, edition, chapter):
     if not audio or edition not in AUDIENCES:
         raise gr.Error("Render audio and select an audience edition first.")
-    path = library_path(title.strip(), edition, chapter.strip() + ".wav")
-    if not chapter.strip():
+    title = (title or "").strip()
+    chapter = (chapter or "").strip()
+    if not chapter:
         raise gr.Error("Enter a chapter name.")
+    path = library_path(title, edition, chapter + ".wav")
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with tempfile.TemporaryDirectory(dir=path.parent) as folder:
@@ -262,7 +264,7 @@ def publish_chapter(audio, title, edition, chapter):
     except FileExistsError as exc:
         raise gr.Error("That chapter name already exists in this edition.") from exc
     return f"Saved {path.stem} in the local playback library.", gr.Dropdown(choices=library_titles(),
-                                                                            value=title.strip())
+                                                                            value=title)
 
 
 with gr.Blocks(title="NovelCast") as app:

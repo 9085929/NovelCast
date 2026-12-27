@@ -127,6 +127,15 @@ Real rendering passed for both saved scripts on Ubuntu with Python 3.10.16 and a
 
 These checks exercise the software entry points and do not validate historical model behavior or the evaluation scores.
 
+### Current utterance-level renderer
+
+The same two six-utterance examples passed on the Ubuntu CPU inference environment with utterance caching. Editing one line synthesized one utterance and reused five. Recasting a character who speaks in both scenes synthesized their two utterances and reused four. The Studio preview renderer also passed a separate real CosyVoice2 test with a delivery instruction in Chinese and in English. Both previews produced playable 24 kHz WAVs.
+
+| Language | First render | One line edited | One role recast |
+| --- | ---: | ---: | ---: |
+| Chinese | 92.11 s | 7.22 s | 28.34 s |
+| English | 62.86 s | 5.69 s | 22.33 s |
+
 The audit corrected a missing import in the three audience modules that previously left the cast empty. It also corrected the speaker field for narration inserted after the last line of dialogue. If an older run contains an empty `12_role_voice_map.json`, use a fresh output folder or load a valid script and cast pair from a saved run.
 
 ## Paper and release scope
