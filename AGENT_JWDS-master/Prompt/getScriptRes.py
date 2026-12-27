@@ -288,8 +288,46 @@ def save_global_history(path, history):
     temporary.replace(path)
 
 
+def _paper_scenes(source, output_dir, agents, outline, characters):
+    """Finalize each scene before drafting the next one, then refine every boundary."""
+    scenes = []
+    previous = ""
+    for order, plan in enumerate(outline, 1):
+        directory = output_dir / f"scene-{order}"
+        directory.mkdir(exist_ok=True)
+        plan_text = json.dumps(plan, ensure_ascii=False)
+        dialogue = save_or_load(directory / "dialogue.json", agents.Dialogue_Generation,
+                                source, characters, plan_text, previous)
+        narration = save_or_load(directory / "narration.json", agents.Narration_Generation,
+                                 source, plan_text, dialogue_to_annotated_string_by_scene(dialogue))
+        merged = combine_dialogue_and_narration({"剧本": [dialogue]}, {"剧本": [narration]})["剧本"][0]
+        scene = save_or_load(directory / "conflict.json", agents.Conflict_Escalation,
+                             plan_text, characters, json.dumps(merged, ensure_ascii=False))
+        for attempt in range(6):
+            scene_text = json.dumps(scene, ensure_ascii=False)
+            review = save_or_load(directory / f"review-{attempt}.json", agents.Proofreader,
+                                  source, plan_text, scene_text, characters)
+            if review["审查结果"].strip() == "通过" or attempt == 5:
+                break
+            scene = save_or_load(directory / f"revision-{attempt + 1}.json", agents.Script_Revision,
+                                 source, plan_text, scene_text, json.dumps(review, ensure_ascii=False))
+        scenes.append(scene)
+        previous = json.dumps(scene["场景剧本"][-3:], ensure_ascii=False)
+
+    for index in range(len(scenes) - 1):
+        pair = {"剧本": scenes[index:index + 2]}
+        result = save_or_load(output_dir / f"continuity-{index + 1}.json",
+                              agents.Scene_Continuity_Enhancer,
+                              json.dumps(outline[index:index + 2], ensure_ascii=False),
+                              json.dumps(pair, ensure_ascii=False))
+        if [scene["场景"] for scene in result["剧本"]] != [scene["场景"] for scene in pair["剧本"]]:
+            raise ValueError("Continuity refinement changed the scene IDs.")
+        scenes[index:index + 2] = result["剧本"]
+    return {"剧本": scenes}
+
+
 def process_chapter(chapter_path, output_dir, *, audience="teenagers", language="auto",
-                    chapter_number=None, history_path=None):
+                    chapter_number=None, history_path=None, pipeline="historical", stop_after="cast"):
     from hashlib import sha256
 
     chapter_path = Path(chapter_path)
@@ -305,24 +343,33 @@ def process_chapter(chapter_path, output_dir, *, audience="teenagers", language=
         "model": RESEARCH_MODEL, "language": language, "audience": audience,
         "chapter": chapter_number, "source_sha256": sha256(source.encode()).hexdigest(),
     }
+    if pipeline not in ("historical", "paper"):
+        raise ValueError(f"Unknown pipeline: {pipeline}")
+    if pipeline == "paper":
+        metadata["pipeline"] = pipeline
+    final_files = {"analysis": "3_script_structure.json", "script": "11_script_with_emotion.json",
+                   "cast": "12_role_voice_map.json"}
+    if stop_after not in final_files:
+        raise ValueError(f"Unknown stage: {stop_after}")
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest = output_dir / "run.json"
     if manifest.exists() and json.loads(manifest.read_text(encoding="utf-8")) != metadata:
         raise ValueError(f"Choose a separate output directory for a different input or mode: {output_dir}")
-    if not (output_dir / "12_role_voice_map.json").is_file():
+    if not (output_dir / final_files[stop_after]).is_file():
         require_gemini_credentials()
     manifest.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     token = OUTPUT_LANGUAGE.set(language)
     try:
         return _process_chapter(
             source, str(chapter_path), output_dir, chapter_number, history_path,
-            import_module(AUDIENCES[audience]), language,
+            import_module(AUDIENCES[audience]), language, pipeline, stop_after,
         )
     finally:
         OUTPUT_LANGUAGE.reset(token)
 
 
-def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history_path, agents, language):
+def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history_path,
+                     agents, language, pipeline, stop_after):
     print(f"\n{'='*20} 开始处理第 {current_chapter_num} 章 {'='*20}")
 
     if not os.path.exists(output_dir):
@@ -445,6 +492,18 @@ def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history
         ori, story_line_gemini,character_list_str
     )
 
+    if stop_after == "analysis":
+        return script_structure_gemini
+
+    if pipeline == "paper":
+        refine_script = _paper_scenes(ori, output_dir, agents, script_structure_gemini["改编大纲"],
+                                      character_list_str)
+        (output_dir / "9_refined_script.json").write_text(
+            json.dumps(refine_script, ensure_ascii=False, indent=4), encoding="utf-8"
+        )
+        return _finish_chapter(refine_script, final_chapter_characters, character_list, agents, language,
+                           stop_after, output_dir, global_history, current_chapter_num, history_path)
+
     # --- 准备大纲映射表 (Scene ID -> Outline) ---
     # 用于后续步骤中准确查找对应场景的大纲，防止因场景增删导致索引错位
     outline_map = {item['场景']: item for item in script_structure_gemini['改编大纲']}
@@ -459,30 +518,30 @@ def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history
         for i, structure in enumerate(script_structure_gemini['改编大纲']):
             scene_dialogue_path = os.path.join(output_dir, f'4_dialogue_scene_{structure["场景"]}.json')
             tmp_structure = json.dumps(structure, indent=4, ensure_ascii=False)
-            
+
             # --- 修改调用：传入 last_scene_ending ---
             # 注意：save_or_load 需要稍微变通一下才能传参，或者直接调用函数（为了演示逻辑，这里简化写法）
             # 如果要保留 save_or_load 的缓存功能，建议暂时把 save_or_load 去掉，直接调 Dialogue_Generation
             # 或者修改 save_or_load 支持更多参数。
             # 这里为了确保生效，建议直接调用：
-            
+
             print(f"正在生成第 {structure['场景']} 幕对话...")
             if os.path.exists(scene_dialogue_path):
                  with open(scene_dialogue_path, 'r', encoding='utf-8') as f:
                     result = json.load(f)
             else:
                 result = agents.Dialogue_Generation(
-                    ori, 
-                    character_list_str, 
-                    tmp_structure, 
+                    ori,
+                    character_list_str,
+                    tmp_structure,
                     last_scene_ending  # <--- 传入上一幕结尾
                 )
                 # 保存单场景缓存
                 with open(scene_dialogue_path, 'w', encoding='utf-8') as f:
                     json.dump(result, f, ensure_ascii=False, indent=4)
-            
+
             dialogue_gemini['剧本'].append(result)
-            
+
             # --- 提取本幕的最后3句对话，作为下一幕的参考 ---
             try:
                 last_lines = result['场景剧本'][-3:] # 取最后3句
@@ -503,14 +562,14 @@ def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history
         for i, structure in enumerate(script_structure_gemini['改编大纲']):
             scene_num = structure["场景"]
             scene_narration_path = os.path.join(output_dir, f'5_narration_scene_{scene_num}.json')
-            
+
             # 找到对应的对话脚本
             current_dialogue = None
             for d in dialogue_gemini['剧本']:
                 if d['场景'] == scene_num:
                     current_dialogue = d
                     break
-            
+
             if current_dialogue:
                 tmp_structure = json.dumps(structure, indent=4, ensure_ascii=False)
                 tmp_dialogue = dialogue_to_annotated_string_by_scene(current_dialogue)
@@ -536,7 +595,7 @@ def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history
     print("正在强制执行场景连续性增强（去重/修桥）...")
     script_structure_str = json.dumps(script_structure_gemini['改编大纲'], indent=4, ensure_ascii=False)
     pre_script_str = json.dumps(pre_script_gemini, indent=4, ensure_ascii=False)
-    
+
     # 直接调用保存，覆盖旧文件
     continuity_script = save_or_load(
         continuity_script_path,
@@ -555,13 +614,13 @@ def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history
         for script in current_script_base['剧本']:
             scene_num = script['场景']
             scene_conflict_path = os.path.join(output_dir, f'7_conflict_scene_{scene_num}.json')
-            
+
             # 按场景ID查找大纲
             outline = outline_map.get(scene_num, {"场景": scene_num, "改编目标": "保持连贯", "核心冲突": "未知"})
-            
+
             tmp_script_structure = json.dumps(outline, indent=4, ensure_ascii=False)
             tmp_script = json.dumps(script, indent=4, ensure_ascii=False)
-            
+
             result = save_or_load(
                 scene_conflict_path,
                 agents.Conflict_Escalation,
@@ -580,7 +639,7 @@ def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history
         for script in script_conflict_escalation_gemini['剧本']:
             scene_num = script['场景']
             scene_proofread_path = os.path.join(output_dir, f'8_proofread_scene_{scene_num}.json')
-            
+
             # 按场景ID查找大纲
             outline = outline_map.get(scene_num, {"场景": scene_num, "改编目标": "保持连贯"})
 
@@ -605,14 +664,14 @@ def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history
         refine_script = {'剧本': []}
         # 这里我们需要同时遍历 剧本 和 审查结果。
         # 假设 script_proofreader 和 script_conflict_escalation_gemini 的顺序是一致的（都是按列表生成）
-        
+
         # 构建一个 场景ID -> 剧本 的映射，方便查找
         conflict_script_map = {s['场景']: s for s in script_conflict_escalation_gemini['剧本']}
 
         for review in script_proofreader['剧本审查']:
             scene_num = review['场景']
             current_script = conflict_script_map.get(scene_num)
-            
+
             if not current_script:
                 print(f"错误：找不到场景 {scene_num} 的剧本，跳过修正。")
                 continue
@@ -620,15 +679,15 @@ def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history
             if review['审查结果'].strip() == '通过':
                 refine_script['剧本'].append(current_script)
                 continue
-            
+
             scene_refined_path = os.path.join(output_dir, f'9_refined_scene_{scene_num}.json')
-            
+
             outline = outline_map.get(scene_num, {"场景": scene_num})
-            
+
             tmp_script_structure = json.dumps(outline, indent=4, ensure_ascii=False)
             tmp_script = json.dumps(current_script, indent=4, ensure_ascii=False)
             tmp_feedback = json.dumps(review, indent=4, ensure_ascii=False)
-            
+
             result = save_or_load(
                 scene_refined_path,
                 agents.Script_Revision,
@@ -638,6 +697,12 @@ def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history
         with open(refine_script_path, 'w', encoding='utf-8') as f:
             json.dump(refine_script, f, ensure_ascii=False, indent=4)
 
+    return _finish_chapter(refine_script, final_chapter_characters, character_list, agents, language,
+                           stop_after, output_dir, global_history, current_chapter_num, history_path)
+
+
+def _finish_chapter(refine_script, final_chapter_characters, character_list, agents, language,
+                    stop_after, output_dir, global_history, current_chapter_num, history_path):
     # 10. 后处理：去括号、规范化
     refine_script = remove_parentheses_in_script(refine_script)
     refine_script2 = normalize_script_characters(refine_script, character_list)
@@ -683,6 +748,9 @@ def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history
     with open(os.path.join(output_dir, '11_script_with_emotion.json'), 'w', encoding='utf-8') as f:
         json.dump(script_with_emotion, f, ensure_ascii=False, indent=4)
 
+    if stop_after == "script":
+        return script_with_emotion
+
     # 13. 角色声音配对
     role_voice_map = save_or_load(
         os.path.join(output_dir, '12_role_voice_map.json'),
@@ -712,7 +780,7 @@ def _process_chapter(ori, chapter_path, output_dir, current_chapter_num, history
             save_global_history(history_path, global_history)
             print(f"已更新全局历史库：第 {current_chapter_num} 章已补充 {updated_count} 个角色的音色信息。")
 
-    print(f"{'-'*20} 完成章节处理: {chapter_path} {'-'*20}\n")
+    print(f"完成章节处理: {current_chapter_num}")
     return role_voice_map
 
 
@@ -725,13 +793,15 @@ def main():
     parser.add_argument("--chapter-file", default="原著-白话.txt")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--audience", choices=AUDIENCES, default="teenagers")
+    parser.add_argument("--pipeline", choices=("historical", "paper"), default="historical")
     parser.add_argument("--language", choices=("auto", "zh", "en"), default="auto")
     args = parser.parse_args()
     try:
         if args.input:
             if args.chapter:
                 parser.error("-c requires --chapters-dir")
-            process_chapter(args.input, args.output, audience=args.audience, language=args.language)
+            process_chapter(args.input, args.output, audience=args.audience, language=args.language,
+                            pipeline=args.pipeline)
             return
         chapters = {}
         for folder in args.chapters_dir.iterdir():
@@ -752,7 +822,7 @@ def main():
             folder = chapters[chapter]
             process_chapter(folder / args.chapter_file, args.output / folder.name,
                             audience=args.audience, language=args.language, chapter_number=chapter,
-                            history_path=args.output / "character_history.json")
+                            history_path=args.output / "character_history.json", pipeline=args.pipeline)
     except (OSError, RuntimeError, ValueError) as exc:
         parser.exit(1, f"NovelCast: {exc}\n")
 

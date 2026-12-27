@@ -3,5 +3,6 @@ __pycache__/
 .venv/
 .env
 runs/
+library/
 CosyVoice-main/pretrained_models/
 CosyVoice-main/third_party/Matcha-TTS/

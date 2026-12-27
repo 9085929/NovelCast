@@ -28,7 +28,7 @@ def _model(directory):
 
 
 def generate_tts(filename, lines):
-    """Use the historical zero-shot path in Chinese and cross-lingual cloning in English."""
+    """Render spoken text with a speaker reference and optional delivery guidance."""
     model = _model(model_directory())
 
     import torch
@@ -37,7 +37,9 @@ def generate_tts(filename, lines):
     speech = []
     for line in lines:
         reference = str(line["音频路径"])
-        if line.get("语言") == "en" and not line.get("英文参考"):
+        if guidance := line.get("语气指导"):
+            chunks = model.inference_instruct2(line["内容"], guidance, reference, stream=False)
+        elif line.get("语言") == "en" and not line.get("英文参考"):
             chunks = model.inference_cross_lingual(line["内容"], reference, stream=False)
         else:
             chunks = model.inference_zero_shot(line["内容"], line["ASR文本"], reference, stream=False)

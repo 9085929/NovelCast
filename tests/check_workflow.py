@@ -36,6 +36,7 @@ def check_language(language, render_backend, root):
     output = root / ("cosyvoice" if render_backend is None else "stand-in") / language
     final, first = render_script(script, cast, output, voices, synthesize=render_backend)
     assert first["regenerated"] == [1, 2] and first["reused"] == []
+    assert len(first["regenerated_utterances"]) == 6
     with wave.open(str(final), "rb") as wav:
         assert wav.getnframes() > 0
 
@@ -44,6 +45,8 @@ def check_language(language, render_backend, root):
     assert edited["剧本"][0]["场景剧本"][1]["内容"] == replacement
     _, second = render_script(edited, cast, output, voices, synthesize=render_backend)
     assert second["regenerated"] == [1] and second["reused"] == [2]
+    assert second["regenerated_utterances"] == [[1, 2]]
+    assert second["reused_utterances"] == 5
 
     updated_cast = deepcopy(cast)
     previous_ids = {row["配对声音"] for row in cast["角色声音配对"]}
@@ -52,6 +55,8 @@ def check_language(language, render_backend, root):
     updated_cast["角色声音配对"][1]["配对声音"] = new_voice
     _, third = render_script(edited, updated_cast, output, voices, synthesize=render_backend)
     assert third["regenerated"] == [1, 2] and third["reused"] == []
+    assert third["regenerated_utterances"] == [[1, 2], [2, 2]]
+    assert third["reused_utterances"] == 4
     print(language, {"initial": first, "edit": second, "recast": third}, flush=True)
 
 

@@ -53,6 +53,48 @@ class CheckAgents(unittest.TestCase):
                     with tempfile.TemporaryDirectory() as folder:
                         self.run_case(Path(folder), audience, language)
 
+    def test_paper_scene_loop(self):
+        endings = []
+        revisions = []
+        boundaries = []
+
+        def dialogue(source, profiles, plan, previous):
+            scene = json.loads(plan)["场景"]
+            endings.append(previous)
+            return {"场景": scene, "场景剧本": [{"角色": "Lin", "对白": f"Draft {scene}"}]}
+
+        def narration(source, plan, draft):
+            return {"场景": json.loads(plan)["场景"], "旁白内容": []}
+
+        def review(source, outline, script, profiles):
+            scene = json.loads(script)
+            needs_revision = scene["场景"] == 2 or scene["场景剧本"][0]["内容"].startswith("Draft")
+            return {"审查结果": "需修改" if needs_revision else "通过", "问题清单": []}
+
+        def revise(source, outline, script, feedback):
+            scene = json.loads(script)
+            revisions.append(scene["场景"])
+            scene["场景剧本"][0]["内容"] = f"Final {scene['场景']}"
+            return scene
+
+        def continuity(outline, pair):
+            pair = json.loads(pair)
+            boundaries.append([scene["场景"] for scene in pair["剧本"]])
+            return pair
+
+        agents = SimpleNamespace(Dialogue_Generation=dialogue, Narration_Generation=narration,
+                                 Conflict_Escalation=lambda a, b, c: json.loads(c), Proofreader=review,
+                                 Script_Revision=revise, Scene_Continuity_Enhancer=continuity)
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(StringIO()), patch("time.sleep"):
+            manuscript = pipeline._paper_scenes("Source", Path(folder), agents,
+                                                 [{"场景": n} for n in (1, 2, 3)], "[]")
+        self.assertEqual(revisions, [1, 2, 2, 2, 2, 2, 3])
+        self.assertEqual(boundaries, [[1, 2], [2, 3]])
+        self.assertEqual(endings[0], "")
+        self.assertIn("Final 1", endings[1])
+        self.assertIn("Final 2", endings[2])
+        self.assertEqual(len(manuscript["剧本"]), 3)
+
     def run_case(self, folder, audience, language):
         source = ROOT / "examples" / language / "novel.txt"
         data = iter(replies(language))
