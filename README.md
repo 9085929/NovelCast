@@ -19,6 +19,8 @@ Open [http://127.0.0.1:7860](http://127.0.0.1:7860). In **Load saved research ou
 
 [Detailed setup, research workflow, and verification results](docs/REPRODUCIBILITY.md).
 
+[Original evaluation rubric and commands for recalculating the paper tables](evaluation/README.md).
+
 [Online system demonstration](https://www.ai4reading.top/#/novel-tts).
 
 ## Semantic Voice Casting

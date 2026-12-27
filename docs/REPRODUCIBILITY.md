@@ -127,6 +127,8 @@ The audit corrected a missing import in the three audience modules that previous
 
 ## Paper and release scope
 
+Use the [archived Teen Edition rubric and evaluation commands](../evaluation/README.md) to recalculate the two tables from chapter-level scores and anonymous listener judgments.
+
 The public release provides the studio, prompts, stage runner, annotated voice library, and sample files. For a rerun comparable to the paper, the exact source edition and chapter text, historical scripts for each comparison method, original evaluator checkpoint and scoring instructions, and de-identified evaluation inputs are required. Appendix E describes the evaluation protocol. Table 2 uses chapters 1–20, an independent overall score and nine rubric scores. Table 3 reports counts of paired listener judgments by edition and dimension, including ties. The repository does not include the full evaluation inputs or historical model responses required to reproduce Tables 2 and 3. The two short examples demonstrate the software workflow.
 
 Several paper descriptions differ from this public implementation. Treat these as release limitations when reporting results.
@@ -134,7 +136,7 @@ Several paper descriptions differ from this public implementation. Treat these a
 | Paper stage | Behavior of the public runner |
 | --- | --- |
 | State-aware dialogue | The next draft receives up to three lines from the previous dialogue draft. Continuity processing occurs before conflict escalation and review. |
-| Up to five revision iterations | The runner applies one targeted revision to a scene marked for revision. API retries are transport retries. |
+| Up to five revision iterations | The public runner and the archived generation script inspected for this release apply one targeted revision to a scene marked for revision. API retries are transport retries. |
 | Adjacent-scene refinement | The Child, Teen, and Adult modules ship continuity prompts. The current runner calls the module before the review stage. The implementation sends the last adjacent pair in a chapter. |
 | Expressive delivery | Delivery annotations are saved in the script JSON. The renderer supplies text and speaker references to CosyVoice2. It does not pass the annotation as a separate synthesis instruction. |
 | Local audio edits | Cache reuse operates at scene granularity. Changing a line or a voice regenerates the affected scenes and rebuilds the chapter WAV. |
