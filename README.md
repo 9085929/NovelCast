@@ -2,7 +2,24 @@
 
 NovelCast uses semantic voice casting to give characters consistent voices across chapters. It matches character descriptions to reference recordings and reuses those assignments when characters return. The wider pipeline adapts novels into multi-character audio dramas for children, teenagers, and adults.
 
-[Try the live NovelCast demo on AI4Reading](https://www.ai4reading.top/#/novel-tts).
+## Run the production studio locally
+
+Clone the runnable release and open NovelCast in a browser on your own machine.
+
+```bash
+git clone --branch reproducible-novelcast --single-branch https://github.com/9085929/NovelCast.git
+cd NovelCast
+python3.10 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-repro.txt
+python app.py
+```
+
+Open [http://127.0.0.1:7860](http://127.0.0.1:7860). In **Load saved research outputs**, choose both JSON files from `examples/zh` or `examples/en` and select **Generate or load script**. The two examples support script inspection, line editing, and changing voices. Install CosyVoice2 and FFmpeg to preview and render speech. Generating from a new chapter also requires access to the original Gemini preview checkpoint.
+
+[Detailed setup, research workflow, and verification results](https://github.com/9085929/NovelCast/blob/reproducible-novelcast/docs/REPRODUCIBILITY.md).
+
+[Online system demonstration](https://www.ai4reading.top/#/novel-tts).
 
 ## Semantic Voice Casting
 
@@ -10,56 +27,13 @@ NovelCast uses semantic voice casting to give characters consistent voices acros
 
 1. **Build voice profiles.** An LLM derives a target voice profile from each character description. Target profiles and reference recordings share six attributes covering gender, age, pitch, vocal weight, warmth, and texture.
 2. **Match characters to reference voices.** The Casting Director compares target and reference profiles in the shared attribute space and assigns a reference voice to each new character.
-3. **Reuse voices across chapters.** A persistent casting history records character-to-voice assignments so recurring characters retain the same voice. CosyVoice2 synthesizes the script using the selected reference recordings and utterance-level expressive annotations.
+3. **Reuse voices across chapters.** A persistent casting history records character-to-voice assignments so recurring characters retain the same voice. CosyVoice2 synthesizes the script using the selected reference recordings. The script also records utterance-level delivery annotations.
 
 ## End-to-End Framework
 
 ![NovelCast framework showing audience-constrained narrative planning, state-aware script generation, and continuity refinement and audio preparation](pic/novelcast_framework.png)
 
 NovelCast first produces scene plans and character profiles for the selected audience. It then drafts and revises dialogue and narration scene by scene, carrying context from one scene to the next. During audio preparation, it refines continuity across scenes, annotates each utterance for delivery, and casts character voices before synthesis.
-
-## Installation
-
-Install the required dependencies:
-
-```bash
-conda create -n <your env name> python=3.10
-conda activate <your env name>
-pip install -r requirements.txt
-```
-
-## Quickstart
-
-- For Ollama users, you need to download the corresponding model and change the model in `ollama.generate` in the `utils.chat` file. Here is an example:
-
-```python
-ollama.generate(model="qwen2.5:72b-instruct", prompt=prompt_text, options={"num_ctx": 30720,"num_predict":-1})
-```
-
-- For users of other api services, you need to fill in the `api_key` and `base_url` in `utils.chat`.
-
-```python
-client = OpenAI(api_key="", base_url="")
-```
-
-- Then run the script:
-  Ensure your raw novel content is saved in `.txt` format and placed within the respective chapter folder (e.g., `1-第一章/原著-白话.txt`).
-  Use the `-c` argument to specify the chapter number(s) you want to process.
-
-```bash
-python getScriptRes.py -c 1
-# To process multiple chapters simultaneously: python getScriptRes.py -c 1 2 3
-```
-
-You'll get the generated manuscript files (including the structured script, emotional annotations, and role-voice mapping) in your corresponding output directory (e.g., `gen_teenagers`).
-
-For the audio generation section, this project utilizes CosyVoice 2 in zero-shot mode for multi-character speech synthesis based on extracted voice references. After the script is successfully generated, run the audio synthesis script:
-
-```bash
-python getAudio.py
-```
-
-The final synthesized audio files will be saved in the same output directory as your generated scripts.
 
 ## Limitations
 
