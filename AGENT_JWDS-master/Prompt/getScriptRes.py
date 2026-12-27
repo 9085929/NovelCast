@@ -106,7 +106,7 @@ def combine_dialogue_and_narration(dialogue,narration):
         for pos in insert_map:
             if pos >= max_dialogue_index:
                 for nar_text in insert_map[pos]:
-                    merged_lines.append({"类型": "旁白", "内容": nar_text})
+                    merged_lines.append({"角色": "旁白", "内容": nar_text})
 
         merged_script.append({
             "场景": scene_num,

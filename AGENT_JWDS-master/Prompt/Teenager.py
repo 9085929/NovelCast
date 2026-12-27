@@ -2,6 +2,7 @@ __all__ = ['Extraction_Summary', 'Extraction_Characters', 'Script_Structure_Plan
            'Dialogue_Generation','Narration_Generation','Scene_Continuity_Enhancer', 
            'Conflict_Escalation','Proofreader','Script_Revision','Emotional_Guidance','Role_Voice_Map']
 import sys
+from pathlib import Path
 import os  
 
 # 自动获取当前目录路径
@@ -792,9 +793,8 @@ def Role_Voice_Map(nameJson, script, global_history=None):
         json_path = Path(__file__).resolve().parents[1] / "Voices" / "merged_lol_data_xiyou_1028.json"
         with open(json_path, 'r', encoding='utf-8') as f:
             voice_library_json = json.load(f)
-    except Exception as e:
-        print(f"错误：声音库加载失败: {e}")
-        return {'角色声音配对': []}
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"Cannot read the voice manifest at {json_path}") from exc
 
     final_result_list = []
     used_voices = set() # 核心：已占用音色池

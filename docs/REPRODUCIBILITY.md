@@ -1,0 +1,131 @@
+# Run NovelCast locally
+
+The production studio runs on your machine and opens in your browser at `http://127.0.0.1:7860`. The repository ships two short authored examples and the corresponding script and cast files. You can open these immediately and edit the lines and voices. Rendering those files requires a local CosyVoice2 checkpoint. Generating a new script also requires access to the original text model.
+
+## 1. Clone, install, and open the studio
+
+Use Python 3.10 and Git. For speech, use Linux or Ubuntu on WSL2 with a working FFmpeg installation. A CUDA GPU is recommended for synthesis. These commands use Bash.
+
+```bash
+git clone --branch reproducible-novelcast --single-branch https://github.com/9085929/NovelCast.git
+cd NovelCast
+git rev-parse HEAD
+python3.10 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-repro.txt
+python app.py
+```
+
+In Windows PowerShell, create the environment with `py -3.10 -m venv .venv` and use `.venv\Scripts\python.exe -m pip install -r requirements-repro.txt` and `.venv\Scripts\python.exe app.py`. The audio environment below uses Linux commands.
+
+Open [the local studio](http://127.0.0.1:7860) while the process is running. Use the address printed by Gradio if it selects another port.
+
+1. Expand **Load saved research outputs**. Select `examples/zh/11_script_with_emotion.json` as **Script JSON** and `examples/zh/12_role_voice_map.json` as **Cast JSON**. Select **Generate or load script**. Repeat with `examples/en/` for the English example.
+2. Select a scene and line, change the text, and choose **Save line**. Select a character and a different reference voice, then choose **Assign voice**.
+3. After installing the audio environment below, use **Preview line** and **Generate or update audio**. The result appears in **Audio drama** with playback and download controls. The status lists synthesized and reused scenes.
+4. For a new document, supply a UTF-8 TXT or text-based PDF and select an audience and the document language. Clear both archived JSON uploads, then select **Generate or load script**. PDF extraction requires selectable text. This step uses the configured text-model endpoint.
+
+## 2. Enable local audio synthesis
+
+Install FFmpeg in the Linux environment and confirm that `ffmpeg -version` works. Install the inference dependencies from the [upstream CosyVoice setup guide](https://github.com/FunAudioLLM/CosyVoice#install). Keep the inference packages in the same Python environment as the studio. Use the upstream checkout for its dependency file and Matcha-TTS submodule. Run NovelCast from this checkout so it uses the bundled inference code.
+
+```bash
+git clone https://github.com/FunAudioLLM/CosyVoice.git ../CosyVoice-deps
+git -C ../CosyVoice-deps checkout 06becc8476ae40d1cb9afe8143e7311e650a301c
+git -C ../CosyVoice-deps submodule update --init --recursive third_party/Matcha-TTS
+mkdir -p runs
+sed -E '/^(fastapi|gradio|pydantic|deepspeed|tensorrt[-a-z0-9]*)==/d' \
+  ../CosyVoice-deps/requirements.txt > runs/cosyvoice-inference.txt
+python -m pip install -r runs/cosyvoice-inference.txt -r requirements-repro.txt
+export COSYVOICE_MATCHA_DIR="$(realpath ../CosyVoice-deps/third_party/Matcha-TTS)"
+export COSYVOICE_MODEL_DIR="$PWD/CosyVoice-main/pretrained_models/CosyVoice2-0.5B"
+python -c 'import os; from huggingface_hub import snapshot_download; snapshot_download("FunAudioLLM/CosyVoice2-0.5B", local_dir=os.environ["COSYVOICE_MODEL_DIR"])'
+test -f "$COSYVOICE_MODEL_DIR/cosyvoice2.yaml"
+```
+
+The filtered requirements keep the studio's Gradio, FastAPI and Pydantic versions and omit optional DeepSpeed and TensorRT packages. The [CosyVoice2 checkpoint](https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B) provides the weights. With multiple GPUs, use `CUDA_VISIBLE_DEVICES` to select one with available memory. Set `CUDA_VISIBLE_DEVICES=""` to use CPU inference, which is slower. Relaunch `python app.py` from this environment. The same backend is available from the CLI and needs no Gemini credentials for saved scripts.
+
+```bash
+python CosyVoice-main/getAudio.py --run-dir examples/zh --output runs/audio-zh
+python CosyVoice-main/getAudio.py --run-dir examples/en --output runs/audio-en
+```
+
+The command prints the output WAV path, regenerated and reused scenes, and elapsed seconds. Chinese uses the zero-shot path with the selected reference and its transcript. English uses cross-lingual synthesis with the same speaker reference. Each rendered chapter is a PCM WAV. If synthesis fails with a CUDA memory error, check available memory during generation or retry on CPU.
+
+## 3. Generate a fresh script
+
+The released CLI uses `gemini-3-pro-preview` with temperature `0.7` and a maximum of `8192` output tokens. Google retired that checkpoint on March 9, 2026. Google documents that the old model ID subsequently routed to Gemini 3.1 Pro Preview. An endpoint returning a successful response to that ID does not establish that the original checkpoint ran. Use a provider whose checkpoint provenance you can verify. The command requires an explicit endpoint and rejects the public Google Gemini API endpoint for this retired preview. [Google's changelog](https://ai.google.dev/gemini-api/docs/changelog#03-09-2026)
+
+If you have access to the original checkpoint through an OpenAI-compatible service, configure the key and URL in the shell before launching the studio or CLI.
+
+```bash
+read -rsp 'Provider API key: ' GEMINI_API_KEY
+export GEMINI_API_KEY
+export GEMINI_BASE_URL='https://your-verified-provider.example/v1'
+
+python AGENT_JWDS-master/Prompt/getScriptRes.py \
+  --input examples/zh/novel.txt --output runs/zh-teen --audience teenagers --language zh
+python AGENT_JWDS-master/Prompt/getScriptRes.py \
+  --input examples/en/novel.txt --output runs/en-teen --audience teenagers --language en
+```
+
+Use `children`, `teenagers`, or `adults` for the audience. `--language auto` selects Chinese or English from the document text. Use an explicit language for mixed documents. Use separate output folders for different source texts, audiences, and providers. Cache files in an existing run folder can be reused, so use a new output folder when measuring a fresh run.
+
+## 4. Run the Chinese chapter pipeline
+
+Prepare UTF-8 vernacular chapters using the source edition from the experiment. Each chapter has its own directory, starting with the chapter number followed by a hyphen or underscore. The CLI defaults to `原著-白话.txt`. You can specify a different common filename with `--chapter-file`.
+
+```text
+data/journey-to-the-west/
+  1-出世与拜师/原著-白话.txt
+  2-第二章/原著-白话.txt
+  ...
+  20-第二十章/原著-白话.txt
+```
+
+```bash
+python AGENT_JWDS-master/Prompt/getScriptRes.py \
+  --chapters-dir data/journey-to-the-west \
+  --output runs/jttw-teen --language zh --audience teenagers -c {1..20}
+python CosyVoice-main/getAudio.py \
+  --run-dir 'runs/jttw-teen/1-出世与拜师' --output runs/jttw-audio/chapter-01
+```
+
+Chapters are processed in numerical order. Each run root has a `character_history.json` that preserves reusable voice assignments. Each chapter records the input text hash, model ID, language, chapter number, and audience in `run.json`. Retain the chapter folders and history together when resuming. Use a fresh root for another audience. The run manifest records the requested model ID. Keep separate evidence of the actual checkpoint and runtime versions for a research run.
+
+| Files | What to inspect |
+| --- | --- |
+| `1_story_line.json`, `2_characters.json`, `3_script_structure.json` | Story analysis, canonical character profiles, and scene plans |
+| `4_dialogue.json`, `5_narration.json`, `6_pre_script.json`, `6_5_continuity_script.json` | Drafts and scene transitions |
+| `7_conflict_script.json`, `8_proofread.json`, `9_refined_script_normalized.json` | Conflict, review decisions, and revised script |
+| `10_emotion.json`, `11_script_with_emotion.json`, `12_role_voice_map.json` | Delivery annotations, final script, and speaker assignments |
+
+## 5. Check the release
+
+```bash
+python tests/check_agents.py
+python tests/check_workflow.py --output runs/check
+python tests/check_workflow.py --real --output runs/check-cosyvoice
+```
+
+- `check_agents.py` runs both language paths and all three audience modules with deterministic synthetic API replies. It checks the original requested model settings, both review decisions, trailing narration, character-to-reference mapping, and reuse of cached stage outputs. It also checks that all 338 voice entries resolve locally.
+- `check_workflow.py` uses the two saved scripts and silent stand-in WAVs by default. It checks speaker routing and cached scenes using FFmpeg. For both samples, the first render generates scenes 1 and 2. A line edit regenerates scene 1 and reuses scene 2. A voice change for a character in both scenes regenerates both scenes.
+- `--real` exercises those same files with the actual CosyVoice2 checkpoint. Record the environment, checkpoint revision and output WAV paths if you run it. The WAVs only verify the sample cases. Listener preference requires the separate protocol and study materials.
+
+During the release audit, the Windows local studio returned HTTP 200 at the loopback address. Both saved examples loaded and accepted line and voice edits. The six offline agent cases and both FFmpeg stand-in tests passed. These checks exercise the software entry points and do not validate historical model behavior or the evaluation scores.
+
+The audit corrected a missing import in the three audience modules that previously left the cast empty. It also corrected the speaker field for narration inserted after the last line of dialogue. If an older run contains an empty `12_role_voice_map.json`, use a fresh output folder or load a valid script and cast pair from a saved run.
+
+## Paper and release scope
+
+The public release provides the studio, prompts, stage runner, annotated voice library, and sample files. For a rerun comparable to the paper, the exact source edition and chapter text, historical scripts for each comparison method, original evaluator checkpoint and scoring instructions, and de-identified evaluation inputs are required. Appendix E describes the evaluation protocol. Table 2 uses chapters 1–20, an independent overall score and nine rubric scores. Table 3 reports counts of paired listener judgments by edition and dimension, including ties. The repository does not include the full evaluation inputs or historical model responses required to reproduce Tables 2 and 3. The two short examples demonstrate the software workflow.
+
+Several paper descriptions differ from this public implementation. Treat these as release limitations when reporting results.
+
+| Paper stage | Behavior of the public runner |
+| --- | --- |
+| State-aware dialogue | The next draft receives up to three lines from the previous dialogue draft. Continuity processing occurs before conflict escalation and review. |
+| Up to five revision iterations | The runner applies one targeted revision to a scene marked for revision. API retries are transport retries. |
+| Adjacent-scene refinement | The Child, Teen, and Adult modules ship continuity prompts. The current runner calls the module before the review stage. The implementation sends the last adjacent pair in a chapter. |
+| Expressive delivery | Delivery annotations are saved in the script JSON. The renderer supplies text and speaker references to CosyVoice2. It does not pass the annotation as a separate synthesis instruction. |
+| Local audio edits | Cache reuse operates at scene granularity. Changing a line or a voice regenerates the affected scenes and rebuilds the chapter WAV. |

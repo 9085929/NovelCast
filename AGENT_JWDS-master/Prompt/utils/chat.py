@@ -1,6 +1,7 @@
 import json
 import sys
 import os,re
+from urllib.parse import urlsplit
 sys.path.append(os.path.dirname(__file__))
 import random
 from openai import OpenAI
@@ -125,7 +126,6 @@ def QwenPLUS_Generate_JSON(prompt_text,system_text):
 
 
 RESEARCH_MODEL = "gemini-3-pro-preview"
-GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 
 def require_gemini_credentials():
@@ -135,6 +135,12 @@ def require_gemini_credentials():
             f"Set GEMINI_API_KEY for a provider that serves {RESEARCH_MODEL}. "
             "Google has retired this exact preview model."
         )
+    endpoint = os.environ.get("GEMINI_BASE_URL", "").strip()
+    if not endpoint or urlsplit(endpoint).hostname == "generativelanguage.googleapis.com":
+        raise RuntimeError(
+            f"Set GEMINI_BASE_URL to an endpoint verified to serve the original {RESEARCH_MODEL}. "
+            "Google retired this checkpoint and changed what its model ID resolves to."
+        )
     return key
 
 
@@ -142,7 +148,7 @@ def Gemini_Generate_Json(prompt_text, system_text):
     from .document_language import with_language_requirement
 
     key = require_gemini_credentials()
-    base_url = os.environ.get("GEMINI_BASE_URL", GOOGLE_BASE_URL)
+    base_url = os.environ["GEMINI_BASE_URL"].strip()
     client = OpenAI(api_key=key, base_url=base_url, timeout=240)
     system_text = with_language_requirement(system_text)
     content = prompt_text
