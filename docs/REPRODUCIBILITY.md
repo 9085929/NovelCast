@@ -112,7 +112,16 @@ python tests/check_workflow.py --real --output runs/check-cosyvoice
 - `check_workflow.py` uses the two saved scripts and silent stand-in WAVs by default. It checks speaker routing and cached scenes using FFmpeg. For both samples, the first render generates scenes 1 and 2. A line edit regenerates scene 1 and reuses scene 2. A voice change for a character in both scenes regenerates both scenes.
 - `--real` exercises those same files with the actual CosyVoice2 checkpoint. Record the environment, checkpoint revision and output WAV paths if you run it. The WAVs only verify the sample cases. Listener preference requires the separate protocol and study materials.
 
-During the release audit, the Windows local studio returned HTTP 200 at the loopback address. Both saved examples loaded and accepted line and voice edits. The six offline agent cases and both FFmpeg stand-in tests passed. These checks exercise the software entry points and do not validate historical model behavior or the evaluation scores.
+During the release audit, a fresh Python 3.10 environment passed `pip check`. The Windows local studio returned HTTP 200 at the loopback address. Both saved examples loaded and accepted line and voice edits. The six offline agent cases and both FFmpeg stand-in tests passed after a fresh public clone.
+
+Real rendering passed for both saved scripts on Ubuntu with Python 3.10.16 and a locally installed CosyVoice2-0.5B checkpoint. A GPU attempt ran out of CUDA memory. The successful rerun used CPU inference with four threads in the existing speech environment. FFprobe confirmed six mono, 24 kHz, 16-bit PCM WAVs. Times are for these two-scene samples and include the first model load in the initial Chinese run.
+
+| Language | Initial, scenes 1 and 2 | Line edit, only scene 1 | Voice change, scenes 1 and 2 |
+| --- | ---: | ---: | ---: |
+| Chinese | 88.76 s | 39.25 s | 89.54 s |
+| English | 54.40 s | 25.45 s | 61.02 s |
+
+These checks exercise the software entry points and do not validate historical model behavior or the evaluation scores.
 
 The audit corrected a missing import in the three audience modules that previously left the cast empty. It also corrected the speaker field for narration inserted after the last line of dialogue. If an older run contains an empty `12_role_voice_map.json`, use a fresh output folder or load a valid script and cast pair from a saved run.
 
